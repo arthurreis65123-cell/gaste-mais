@@ -2394,6 +2394,16 @@ function camposPartida(){
     reputacao: clamp(Math.round(S.rep), 0, 100),
     empresas: clamp(S.empresas.length, 0, 1000),
     itens: Math.max(0, Math.min(Math.round(itens), 9e15)),
+    // contrato do emprestimo: sem isto o contrato se perde ao recarregar
+    rota: S.rota || null,
+    saldo_devedor: Math.max(0, inteiro(S.saldoDevedor)),
+    parcela_mensal: Math.max(0, inteiro(S.parcelaMensal)),
+    taxa_mensal: Number(S.taxaMensal || 0),
+    meses_pagos: clamp(Math.round(S.mesesPagos || 0), 0, 600),
+    prazo_meses: clamp(Math.round(S.prazoMeses || 0), 0, 600),
+    parcelas_atrasadas: clamp(Math.round(S.parcelasAtrasadas || 0), 0, 99),
+    tokens: clamp(Math.round(S.tokens || 0), 0, 1e9),
+    tem_credito: !!S.credito,
   };
 }
 
@@ -2776,10 +2786,21 @@ async function iniciarConta(){
   } catch(e){ renderConta(); }
 }
 
+// ---------- salvamento: dispara nas acoes que mudam dinheiro ----------
+// antes so o addLog agendava, e por isso o emprestimo se perdia no F5
+function aposMudanca(){
+  try{ agendarSalvar(); }catch(e){}
+}
+const _renderOriginal = render;
+render = function(){
+  _renderOriginal();
+  if(S.fase === "jogo") aposMudanca();
+};
+
 // ---------- ganchos no jogo ----------
 // salvar depois de cada ação relevante
 const _addLogOriginal = addLog;
-addLog = function(txt, cls){ _addLogOriginal(txt, cls); agendarSalvar(); renderConta && null; };
+addLog = function(txt, cls){ _addLogOriginal(txt, cls); aposMudanca(); };
 
 const _reiniciarOriginal = reiniciar;
 reiniciar = function(){ _reiniciarOriginal(); if(usuario) carregarAndamento(); };
