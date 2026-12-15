@@ -1064,19 +1064,76 @@ const MODELOS = [
 ];
 const NOMES = ["Vértice","Alvorada","Kaluanã","Meridiano","Cobalto","Zenith","Aurora","Corvo","Titã","Farol","Neblina","Quartzo","Ímã","Vulcano","Semente","Raio"];
 
+// ---------- DEPARTAMENTOS ----------
+// Cada empresa tem 7 departamentos. Cada um precisa de um número ABSOLUTO de pessoas
+// (que depende do porte da operação e do setor). A eficiência de um departamento depende
+// só da sua própria equipe contra o que ele exige — contratar em um departamento nunca
+// derruba os outros. O trade-off é dinheiro: cada contratado é folha, e passar do ideal rende pouco.
+const DEPTS = {
+  producao: { nm:"Produção",   ic:"🏭", sal:0.90, share:0.34, desc:"Quanto a empresa consegue fabricar por hora." },
+  vendas:   { nm:"Vendas",     ic:"💼", sal:1.10, share:0.17, desc:"Converte demanda em venda. Sem vendedores, o estoque encalha." },
+  suporte:  { nm:"Suporte",    ic:"🎧", sal:0.80, share:0.14, desc:"Segura clientes: a demanda cresce mais ou cai menos." },
+  eng:      { nm:"Engenharia", ic:"🔬", sal:1.40, share:0.12, desc:"Faz a qualidade subir. Sem ela, o produto envelhece." },
+  mkt:      { nm:"Marketing",  ic:"📣", sal:1.10, share:0.08, desc:"Mantém e constrói a marca." },
+  rh:       { nm:"RH",         ic:"🧑‍🤝‍🧑", sal:1.00, share:0.06, desc:"Moral, contratação mais barata, treino mais rápido, menos greves." },
+  fin:      { nm:"Financeiro", ic:"⚖️", sal:1.20, share:0.09, desc:"Juros e impostos menores, empréstimo emergencial mais barato." },
+};
+const DKEYS = Object.keys(DEPTS);
+// Setores pesam diferente: uma startup de IA precisa de muita engenharia, um banco de financeiro.
+const SETOR_PESO = {
+  tech:         { eng:1.8, vendas:0.9, producao:0.6, suporte:1.1 },
+  varejo:       { vendas:1.5, suporte:1.4, producao:0.8, eng:0.5 },
+  energia:      { producao:1.4, eng:1.2, vendas:0.7, mkt:0.7 },
+  "mineração":  { producao:1.7, eng:0.8, vendas:0.6, mkt:0.5 },
+  aeroespacial: { eng:2.0, producao:1.1, vendas:0.5, suporte:0.8 },
+  banco:        { fin:2.2, suporte:1.5, vendas:1.1, producao:0.2, eng:0.9 },
+};
+const ESTRUTURA_PROD = { chata:0.75, enxuta:1.15, "caótica":0.85, "burocrática":0.7 };
+
+function pesosDoSetor(setor){
+  const p = SETOR_PESO[setor] || {}, r = {};
+  let t = 0;
+  DKEYS.forEach(k=>{ r[k] = DEPTS[k].share * (p[k] || 1); t += r[k]; });
+  DKEYS.forEach(k=>{ r[k] /= t; });
+  return r;
+}
+// Reparte "total" pessoas entre os departamentos (maior resto), com um mínimo por departamento.
+function distribuir(total, pesos, minimo){
+  const livre = total - minimo*DKEYS.length;
+  const soma = DKEYS.reduce((s,k)=>s+pesos[k],0);
+  const base = {}, resto = [];
+  let usado = 0;
+  DKEYS.forEach(k=>{
+    const q = livre * pesos[k] / soma;
+    base[k] = minimo + Math.floor(q); usado += base[k];
+    resto.push([k, q - Math.floor(q)]);
+  });
+  resto.sort((a,b)=>b[1]-a[1]);
+  for(let i=0; usado<total; i=(i+1)%resto.length){ base[resto[i][0]]++; usado++; }
+  return base;
+}
+
 function criarEmpresa(){
   const m = pick(MODELOS);
   const escala = Math.max(1, S.bruto/2e8);
   let preco = Math.round(rand(0.10,0.30) * S.bruto * rand(0.7,1.3));
   preco = Math.max(4e6, Math.round(preco/1e5)*1e5);
-  const func = Math.max(4, Math.round(rand(6,30) * Math.min(8, Math.sqrt(escala))));
+  const func = Math.max(8, Math.round(rand(6,30) * Math.min(8, Math.sqrt(escala))));
   const salario = Math.round(rand(1800,9000)/100)*100;
+  const peso = pesosDoSetor(m.setor);
+  // a equipe inicial nunca é perfeita: algumas empresas já nascem com um departamento fraco
+  const ruido = {};
+  DKEYS.forEach(k=>{ ruido[k] = peso[k] * rand(0.55,1.35); });
+  const alocado = distribuir(func, ruido, 1);
+  const dep = {};
+  DKEYS.forEach(k=>{ dep[k] = { h: alocado[k], novos: 0 }; });
   return {
     id: ++S.seq, nome: pick(NOMES) + " " + pick(["Group","Holdings","S.A.","& Co.","Ltda","Corp"]),
     ic:m.ic, setor:m.setor, modelo:m.nome, preco,
     caixa: Math.round(preco*rand(0.05,0.2)),
     func, salario, estrutura: pick(["chata","enxuta","caótica","burocrática"]),
     capacidade: func * ri(900,1600),
+    peso, dep, pnoise: 0,
     demanda: 1 + rand(-0.25,0.35), producao:1,
     qualidade: clamp(rand(0.35,0.8),0,1), marca: clamp(rand(0.3,0.75),0,1),
     moral: 0.7, divida:0, pausada:false, salarioMult:1, precoProduto:1,
@@ -1100,24 +1157,72 @@ function comprarEmpresa(idx){
   renderEmpresas(); render(); checarVitoria();
 }
 
-function receitaHora(e){
-  const cap = e.capacidade * e.producao * (0.55 + 0.45*e.marca);
-  const atendida = Math.min(cap, cap*e.demanda);
-  const precoU = 60 * e.precoProduto * (0.6 + 0.8*e.qualidade) * (0.7 + 0.5*e.marca);
-  return Math.round(atendida * precoU * rand(0.92,1.08));
+// ---------- Matemática dos departamentos ----------
+function totalFunc(e){ return DKEYS.reduce((s,k)=>s+e.dep[k].h, 0); }
+function necessidadeTotal(e){ return Math.max(DKEYS.length, e.capacidade/1200); }
+// pessoas que o departamento exige (Vendas e Suporte crescem junto com a demanda)
+function precisa(e,k){
+  const base = Math.max(1, necessidadeTotal(e) * e.peso[k]);
+  const f = (k==="vendas" || k==="suporte") ? clamp(1 + 0.5*(e.demanda-1), 0.7, 1.5) : 1;
+  return base * f;
 }
-function folhaHora(e){ return Math.round(e.func * e.salario * e.salarioMult); }
+// quem acabou de ser contratado só rende 40% até o treino terminar
+function equipeEfetiva(e,k){ const d = e.dep[k]; return Math.max(0, d.h - 0.6*d.novos); }
+function cobertura(e,k){ return equipeEfetiva(e,k) / precisa(e,k); }
+// abaixo do necessário a eficiência cai quase linear; acima, o ganho some rápido (máx. +18%)
+function curvaEf(c){ return c < 1 ? Math.pow(Math.max(0,c), 0.85) : 1 + 0.18*(1 - Math.exp(-2.2*(c-1))); }
+function ef(e,k){ return curvaEf(cobertura(e,k)); }
+function salarioDept(e,k){ return e.salario * DEPTS[k].sal * e.salarioMult; }
+function custoContratar(e,k,n){ return Math.round(n * salarioDept(e,k) * 4 * (1.25 - 0.25*Math.min(1.2, ef(e,"rh")))); }
+
+function producaoEf(e){
+  const b = ESTRUTURA_PROD[e.estrutura] || 0.85;
+  return clamp(b * (0.95+0.1*e.marca) * (0.25 + 0.75*ef(e,"producao")) + e.pnoise, 0.2, 1.3);
+}
+// A receita é limitada pelo menor entre o que se produz e o que se consegue vender.
+function volumes(e){
+  const cap = e.capacidade * (0.55 + 0.45*e.marca);
+  const produzido = cap * producaoEf(e);
+  const procura = cap * e.demanda * 0.8 * (0.15 + 0.85*ef(e,"vendas"));
+  return { cap, produzido, procura, atendida: Math.min(produzido, procura) };
+}
+function receitaHora(e){
+  const v = volumes(e);
+  const precoU = 60 * e.precoProduto * (0.6 + 0.8*e.qualidade) * (0.7 + 0.5*e.marca);
+  return Math.round(v.atendida * precoU * rand(0.92,1.08));
+}
+function folhaHora(e){ return Math.round(DKEYS.reduce((s,k)=>s + e.dep[k].h * salarioDept(e,k), 0)); }
+
+function gargalo(e){
+  const v = volumes(e);
+  let pior = DKEYS[0];
+  DKEYS.forEach(k=>{ if(cobertura(e,k) < cobertura(e,pior)) pior = k; });
+  return { lim: v.procura < v.produzido ? "vendas" : "producao", pior };
+}
+// corta gente de onde sobra mais (usado nas demissões automáticas por prejuízo)
+function cortarGente(e,n){
+  let cortados = 0;
+  while(n > 0){
+    let alvo = null, melhor = -1;
+    DKEYS.forEach(k=>{ if(e.dep[k].h > 1){ const c = cobertura(e,k); if(c > melhor){ melhor = c; alvo = k; } } });
+    if(!alvo) break;
+    const d = e.dep[alvo]; d.h--; d.novos = Math.min(d.novos, d.h); n--; cortados++;
+  }
+  e.func = totalFunc(e);
+  return cortados;
+}
 
 function operarEmpresas(){
   let rec=0, cus=0;
   S.empresas.forEach(e=>{
     if(e.pausada) return;
-    const baseProd = { chata:0.75, enxuta:1.15, "caótica":0.85, "burocrática":0.7 }[e.estrutura] || 0.85;
-    const sat = e.func > e.capacidade/1200 ? 0.85 : 1.05;
-    e.producao = clamp(baseProd*sat*(0.95+0.1*e.marca) + rand(-0.06,0.06), 0.35, 1.3);
+    const E = {};
+    DKEYS.forEach(k=>{ E[k] = ef(e,k); });
+    e.pnoise = rand(-0.06,0.06);
+    e.producao = producaoEf(e);
 
     const puxa = (e.qualidade*0.5 + e.marca*0.35) - (e.precoProduto-1)*0.9;
-    e.demanda = clamp(e.demanda + rand(-0.08,0.08) + puxa*0.09, 0.25, 2.4);
+    e.demanda = clamp(e.demanda + rand(-0.08,0.08) + puxa*0.09 + (E.suporte-0.8)*0.12, 0.25, 2.4);
 
     const r = receitaHora(e), f = folhaHora(e);
     rec += r; cus += f;
@@ -1126,47 +1231,77 @@ function operarEmpresas(){
 
     if(e.caixa < 0){
       const falta = -e.caixa;
-      const emp = Math.round(falta*1.15);
+      const emp = Math.round(falta * (1.07 + 0.16*(1 - Math.min(1, E.fin))));
       e.caixa += emp; e.divida += emp; S.divida += emp;
       e.precoProduto = clamp(e.precoProduto*1.03, 0.6, 3);
       addLog(`🏦 ${esc(e.nome)}: empréstimo automático de ${fmtFull(emp)} para cobrir o caixa`, "dn");
-    } else if(liq < 0 && Math.random()<0.35 && e.func > 3){
+    } else if(liq < 0 && Math.random()<0.35 && e.func > DKEYS.length){
       const sai = Math.max(1, Math.round(e.func*rand(0.03,0.10)));
-      e.func -= sai; e.demitidos += sai;
+      e.demitidos += cortarGente(e, sai);
       e.moral = clamp(e.moral - 0.08, 0, 1);
     }
 
     if(e.divida > 0){
-      const j = Math.round(e.divida*0.012);
+      const j = Math.round(e.divida * 0.012 * (1.3 - 0.3*Math.min(1.2, E.fin)));
       e.divida += j; S.divida += j; e.caixa -= j;
     }
+
+    // moral: RH bem dimensionado ajuda; departamento sobrecarregado ou ocioso pesa
+    let moral = e.moral + (E.rh - 0.85)*0.025;
+    DKEYS.forEach(k=>{
+      const c = cobertura(e,k);
+      if(c > 1.8) moral -= 0.01; else if(c < 0.5) moral -= 0.012;
+    });
+    e.moral = clamp(moral, 0, 1);
     if(e.moral < 0.35 && S.hora % 5 === 0){
       e.salarioMult = Math.min(3, e.salarioMult*1.06);
     }
-    const carga = e.capacidade / Math.max(1, e.func*1200);
-    e.qualidade = clamp(e.qualidade + (carga > 1.3 ? -0.02 : 0.015) + rand(-0.01,0.01), 0, 1);
+    e.qualidade = clamp(e.qualidade + (E.eng - 0.7)*0.05 + rand(-0.01,0.01), 0, 1);
+    e.marca = clamp(e.marca + (E.mkt - 0.9)*0.02 + rand(-0.004,0.004), 0, 1);
+
+    // o treino dos recém-contratados avança (RH acelera)
+    const queda = clamp(0.45 + 0.15*E.rh, 0.3, 0.7);
+    DKEYS.forEach(k=>{ const d = e.dep[k]; d.novos *= (1 - queda); if(d.novos < 0.5) d.novos = 0; });
+
     e.historico.push(Math.round(liq));
     if(e.historico.length > 24) e.historico.shift();
   });
   S.recUltima = rec; S.cusUltima = cus;
 }
 
-function contratar(id,n){
-  const e = S.empresas.find(x=>x.id===id); if(!e) return;
-  const custo = n * e.salario * e.salarioMult * 4;
+function contratar(id,k,n){
+  const e = S.empresas.find(x=>x.id===id); if(!e || !e.dep[k]) return;
+  const custo = custoContratar(e,k,n);
   if(S.saldo < custo) return;
   S.saldo -= custo; S.gasto += custo;
-  e.func += n; e.contratacoes += n; e.moral = clamp(e.moral+0.05,0,1);
-  addLog(`🧑‍💼 ${esc(e.nome)}: contratou ${n} por ${fmtFull(custo)}`, "dn");
+  const d = e.dep[k]; d.h += n; d.novos += n;
+  e.func = totalFunc(e); e.contratacoes += n;
+  e.moral = clamp(e.moral + (cobertura(e,k) < 1 ? 0.03 : 0.005), 0, 1);
+  addLog(`🧑‍💼 ${esc(e.nome)}: +${n} em ${DEPTS[k].nm} por ${fmtFull(custo)}`, "dn");
   renderEmpresas(); render(); checarVitoria();
 }
-function demitir(id,n){
-  const e = S.empresas.find(x=>x.id===id); if(!e || e.func<=1) return;
-  n = Math.min(n, e.func-1);
-  const custo = n * e.salario * 3;
+// contratação em massa: reparte as vagas entre os departamentos pelo tamanho que cada um exige
+function contratarMassa(id,n){
+  const e = S.empresas.find(x=>x.id===id); if(!e) return;
+  const por = distribuir(n, e.peso, 0);
+  const custo = DKEYS.reduce((s,k)=> s + custoContratar(e,k,por[k]), 0);
+  if(S.saldo < custo) return;
   S.saldo -= custo; S.gasto += custo;
-  e.func -= n; e.demitidos += n; e.moral = clamp(e.moral-0.12,0,1);
-  addLog(`📤 ${esc(e.nome)}: demitiu ${n} (rescisão ${fmtFull(custo)})`, "dn");
+  DKEYS.forEach(k=>{ e.dep[k].h += por[k]; e.dep[k].novos += por[k]; });
+  e.func = totalFunc(e); e.contratacoes += n;
+  e.moral = clamp(e.moral + 0.03, 0, 1);
+  addLog(`🧑‍💼 ${esc(e.nome)}: contratação em massa de ${n} por ${fmtFull(custo)}`, "dn");
+  renderEmpresas(); render(); checarVitoria();
+}
+function demitir(id,k,n){
+  const e = S.empresas.find(x=>x.id===id); if(!e || !e.dep[k]) return;
+  const d = e.dep[k]; if(d.h <= 1) return;
+  n = Math.min(n, d.h-1);
+  const custo = Math.round(n * salarioDept(e,k) * 3);
+  S.saldo -= custo; S.gasto += custo;
+  d.h -= n; d.novos = Math.min(d.novos, d.h);
+  e.func = totalFunc(e); e.demitidos += n; e.moral = clamp(e.moral-0.08,0,1);
+  addLog(`📤 ${esc(e.nome)}: demitiu ${n} de ${DEPTS[k].nm} (rescisão ${fmtFull(custo)})`, "dn");
   renderEmpresas(); render(); checarVitoria();
 }
 function ajustarSalario(id,f){
@@ -1257,6 +1392,46 @@ function venderEmpresa(id){
   renderEmpresas(); render(); checarVitoria();
 }
 
+function corEf(x){ return x < 0.7 ? "var(--red)" : x < 0.95 ? "var(--gold)" : "var(--green)"; }
+function pontoFraco(e){
+  const g = gargalo(e), c = Math.round(cobertura(e,g.pior)*100);
+  return `<span style="color:${corEf(ef(e,g.pior))}">ponto fraco: ${DEPTS[g.pior].ic} ${DEPTS[g.pior].nm} (${c}% do necessário)</span>`;
+}
+function painelDepts(e){
+  const g = gargalo(e);
+  const lim = g.lim === "vendas"
+    ? `<b>Vendas</b> está limitando a receita: você produz mais do que consegue vender.`
+    : `<b>Produção</b> está limitando a receita: tem demanda sobrando que a fábrica não atende.`;
+  const linhas = DKEYS.map(k=>{
+    const D = DEPTS[k], d = e.dep[k], need = precisa(e,k), x = ef(e,k), c = cobertura(e,k);
+    const c5 = custoContratar(e,k,5), c25 = custoContratar(e,k,25);
+    const treino = d.novos >= 0.5 ? ` <span style="color:var(--dim);font-size:11px">(${Math.round(d.novos)} em treino)</span>` : "";
+    const tag = k===g.pior ? ` <span class="tag warn">menor cobertura</span>` : (k===g.lim ? ` <span class="tag bad">limita a receita</span>` : "");
+    return `<tr>
+      <td><b>${D.ic} ${D.nm}</b>${tag}<br><span style="color:var(--dim);font-size:11px">${D.desc}</span></td>
+      <td class="n">${d.h}${treino}</td>
+      <td class="n">${Math.round(need)}</td>
+      <td class="n" style="min-width:84px"><b style="color:${corEf(x)}">${Math.round(x*100)}%</b>
+        <div class="pb" style="margin-top:4px"><i style="width:${Math.round(clamp(c,0,1.5)/1.5*100)}%;background:${corEf(x)}"></i></div></td>
+      <td class="n">${fmt(d.h*salarioDept(e,k))}</td>
+      <td class="n" style="white-space:nowrap">
+        <button class="btn green xs" ${S.saldo<c5?"disabled":""} title="${fmtFull(c5)}" onclick="contratar(${e.id},'${k}',5)">+5</button>
+        <button class="btn green xs" ${S.saldo<c25?"disabled":""} title="${fmtFull(c25)}" onclick="contratar(${e.id},'${k}',25)">+25</button>
+        <button class="btn ghost xs" ${d.h<=1?"disabled":""} onclick="demitir(${e.id},'${k}',5)">−5</button>
+      </td>
+    </tr>`;
+  }).join("");
+  return `<div style="margin-top:14px;border-top:1px solid var(--line);padding-top:11px">
+    <div class="pbl" style="margin-top:0"><span>Departamentos</span><b>${e.func} pessoas · folha ${fmt(folhaHora(e))}/h</b></div>
+    <p class="hint" style="margin-top:6px">${lim}</p>
+    <div style="overflow-x:auto"><table class="t">
+      <thead><tr><th>Depto</th><th class="n">Equipe</th><th class="n">Precisa</th><th class="n">Eficiência</th><th class="n">Folha/h</th><th></th></tr></thead>
+      <tbody>${linhas}</tbody>
+    </table></div>
+    <p class="hint" style="margin-top:8px">Abaixo do necessário, o departamento perde eficiência quase na mesma proporção; acima, o ganho some rápido (máx. +18%) e a folha continua subindo. Contratados só rendem 100% depois do treino (o RH acelera). Contratar em um departamento nunca prejudica os outros: o custo é a folha.</p>
+  </div>`;
+}
+
 function renderEmpresas(){
   const mc = document.getElementById("empresasMercado");
   const mm = document.getElementById("empresasMinhas");
@@ -1269,7 +1444,7 @@ function renderEmpresas(){
       <div class="ph">${e.ic}</div>
       <div class="body">
         <div class="nm">${esc(e.nome)}</div>
-        <div class="ds">${e.modelo} · ${e.func} funcionários · salário ${fmtFull(e.salario)} · estrutura ${e.estrutura}</div>
+        <div class="ds">${e.modelo} · ${e.func} funcionários · salário ${fmtFull(e.salario)} · estrutura ${e.estrutura}<br>${pontoFraco(e)}</div>
         <div class="prz">${fmtFull(e.preco)} <span>· qualidade ${Math.round(e.qualidade*100)}% · marca ${Math.round(e.marca*100)}%</span></div>
       </div>
       <div class="acts">
@@ -1308,13 +1483,12 @@ function renderEmpresas(){
         <div class="pbl" style="margin-top:9px"><span>Moral da equipe</span><b>${Math.round(e.moral*100)}%</b></div>
         <div class="pb"><i class="g" style="width:${Math.round(e.moral*100)}%"></i></div>
       </div>
+      ${painelDepts(e)}
       <div class="subl" style="margin-top:11px">Último resultado: <b class="${ult>=0?"up":"dn"}">${ult>=0?"+":""}${fmt(ult)}</b> · contratados ${e.contratacoes} · demitidos ${e.demitidos}</div>
       <div class="acts">
         ${e.greve?`<button class="btn sm" onclick="negociarGreve(${e.id})">🤝 negociar greve</button>`:""}
-        <button class="btn ghost sm" onclick="contratar(${e.id},5)">🧑‍💼 +5</button>
-        <button class="btn ghost sm" onclick="contratar(${e.id},25)">🧑‍💼 +25</button>
-        <button class="btn ghost sm" onclick="contratar(${e.id},200)">🧑‍💼 +200</button>
-        <button class="btn ghost sm" onclick="demitir(${e.id},5)">📤 -5</button>
+        <button class="btn ghost sm" onclick="contratarMassa(${e.id},50)">🧑‍💼 +50 (todos os deptos)</button>
+        <button class="btn ghost sm" onclick="contratarMassa(${e.id},200)">🧑‍💼 +200 (todos os deptos)</button>
         <button class="btn ghost sm" onclick="ajustarSalario(${e.id},1.1)">💵 salário +10%</button>
         <button class="btn ghost sm" onclick="ajustarSalario(${e.id},0.9)">💵 salário -10%</button>
         <button class="btn ghost sm" onclick="ajustarDemanda(${e.id},1.15)">📈 demanda +15%</button>
@@ -1392,11 +1566,15 @@ function eventoEmpresa(){
   if(!S.empresas.length) return;
   const e = pick(S.empresas);
   const tipo = pick(["greve","vazamento","contrato","concorrente","imposto","talento"]);
-  if(tipo==="greve"){ e.pausada = true; e.greve = true; addLog(`✊ ${esc(e.nome)}: greve! Operação pausada.`, "dn"); }
+  if(tipo==="greve"){
+    if(Math.random() < clamp((e.moral-0.45)*1.4, 0, 0.8) * Math.min(1, 0.5 + 0.5*ef(e,"rh"))){
+      addLog(`🤝 ${esc(e.nome)}: o RH desarmou uma greve antes de começar.`, "up");
+    } else { e.pausada = true; e.greve = true; addLog(`✊ ${esc(e.nome)}: greve! Operação pausada.`, "dn"); }
+  }
   else if(tipo==="vazamento"){ e.marca = clamp(e.marca-0.15,0,1); e.demanda = clamp(e.demanda*0.88,0.25,2.4); addLog(`💥 ${esc(e.nome)}: escândalo. Marca e demanda caíram.`, "dn"); }
   else if(tipo==="contrato"){ e.demanda = clamp(e.demanda*1.25,0.25,2.4); e.caixa += Math.round(receitaHora(e)*2); addLog(`📝 ${esc(e.nome)}: fechou um contratão.`, "up"); }
   else if(tipo==="concorrente"){ e.demanda = clamp(e.demanda*0.85,0.25,2.4); addLog(`🥊 ${esc(e.nome)}: concorrente agressivo entrou.`, "dn"); }
-  else if(tipo==="imposto"){ const v = Math.round(e.caixa*0.2); e.caixa -= v; addLog(`🧾 ${esc(e.nome)}: imposto de ${fmtFull(v)}.`, "dn"); }
+  else if(tipo==="imposto"){ const v = Math.max(0, Math.round(e.caixa*0.2*(1.25 - 0.25*Math.min(1.2, ef(e,"fin"))))); e.caixa -= v; addLog(`🧾 ${esc(e.nome)}: imposto de ${fmtFull(v)}.`, "dn"); }
   else { e.qualidade = clamp(e.qualidade+0.12,0,1); addLog(`🌟 ${esc(e.nome)}: contratou um talento raro.`, "up"); }
 }
 
