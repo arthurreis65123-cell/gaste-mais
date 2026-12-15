@@ -825,23 +825,80 @@ function hojeISO(){ return new Date().toISOString().slice(0,10); }
 
 function presenteDisponivel(){
   if(!temConta()) return false;
+  // S.ultimoPresente vem do banco (coluna ultimo_presente), nao do relogio local
   return S.ultimoPresente !== hojeISO();
 }
 
-function resgatarPresente(){
+async function resgatarPresente(){
   if(!temConta()){
     avisoBanco("Os Presentes Diários são só para quem tem conta.", "bad");
     return;
   }
-  if(!presenteDisponivel()){
-    avisoBanco("Você já pegou o presente de hoje. Volte amanhã.", "warn");
-    return;
+  if(!sb){ avisoBanco("Sem conexão com o servidor de contas.", "bad"); return; }
+
+  try{
+    // o BANCO decide se ja pegou hoje — muda o relogio do PC nao adianta
+    const { data, error } = await sb.rpc("resgatar_presente");
+    if(error) throw error;
+    const r = Array.isArray(data) ? data[0] : data;
+    if(!r || !r.ok){
+      if(r && r.motivo === "ja_pegou"){
+        avisoBanco("Você já pegou o presente de hoje. Volte amanhã.", "warn");
+      } else {
+        avisoBanco("Não consegui resgatar agora. Tente de novo.", "bad");
+      }
+      await carregarTokens();
+      renderConta();
+      return;
+    }
+    S.tokens = r.saldo;
+    S.diasPresente = r.dias;
+    S.ultimoPresente = hojeISO();
+    addLog(`🎁 Presente diário: +1 Token. Você tem ${S.tokens}.`, "up");
+    renderConta(); renderGacha(); render();
+  } catch(e){
+    console.warn("presente:", e);
+    avisoBanco("Não consegui resgatar o presente agora.", "bad");
   }
-  S.ultimoPresente = hojeISO();
-  S.diasPresente = (S.diasPresente || 0) + 1;
-  S.tokens = (S.tokens || 0) + 1;
-  addLog(`🎁 Presente diário: +1 Token. Você tem ${S.tokens}.`, "up");
-  renderConta(); renderGacha(); render(); salvarAgora();
+}
+
+// le o saldo real de Tokens do banco
+async function carregarTokens(){
+  if(!sb || !temConta()) return;
+  try{
+    const { data, error } = await sb.from("tokens")
+      .select("saldo, ultimo_presente, dias_presente")
+      .eq("user_id", usuario.id).limit(1);
+    if(error) throw error;
+    const l = data && data[0];
+    if(l){
+      S.tokens = l.saldo || 0;
+      S.diasPresente = l.dias_presente || 0;
+      S.ultimoPresente = l.ultimo_presente || null;
+    } else {
+      S.tokens = 0; S.diasPresente = 0; S.ultimoPresente = null;
+    }
+  } catch(e){ console.warn("tokens:", e); }
+}
+
+// gasta 1 Token no banco. Devolve true se debitou.
+async function gastarTokenNoBanco(){
+  if(!sb || !temConta()) return true;   // convidado nao paga Token
+  try{
+    const { data, error } = await sb.rpc("gastar_token", { p_quantidade: 1 });
+    if(error) throw error;
+    const r = Array.isArray(data) ? data[0] : data;
+    if(!r || !r.ok){
+      if(r && r.motivo === "saldo_insuficiente") S.tokens = r.saldo || 0;
+      return false;
+    }
+    S.tokens = r.saldo;
+    renderConta();
+    return true;
+  } catch(e){
+    console.warn("gastar token:", e);
+    return false;
+  }
 }
 
 // ============================================================
@@ -1053,21 +1110,30 @@ function girarSorteio(){
 
   if(!podeGirar()) return;
 
-  // com conta: o giro custa 1 Token (ganho nos Presentes Diários)
-  // convidado: gira de graça, mas só 3 vezes
-  const custoTok = custoDoGiro();
-  if(custoTok > 0){
-    if((S.tokens || 0) < custoTok){
-      avisoBanco("Sem Tokens para girar. Resgate o Presente Diário para ganhar mais.", "bad");
-      return;
-    }
-    S.tokens -= custoTok;
+  // com conta: o giro consome 1 Token NO BANCO. convidado: 3 giros gratis.
+  const usaToken = temConta();
+  if(usaToken && (S.tokens || 0) < 1){
+    avisoBanco("Sem Tokens para girar. Resgate o Presente Diário para ganhar mais.", "bad");
+    renderConta();
+    return;
   }
-  S.custoUltimoGiro = 0;
-  renderConta();
-  addLog(custoTok > 0 ? `🎰 Giro: custou 1 Token. Restam ${S.tokens}.` : `🎰 Giro de convidado (${S.girosGacha+1}/${LIMITE_GIROS_CONVIDADO}).`, "dn");
-
   girando = true;
+
+  // debita no servidor antes de animar; se falhar, a roleta nao roda
+  if(usaToken){
+    gastarTokenNoBanco().then(ok => {
+      if(!ok){
+        girando = false;
+        avisoBanco("O servidor recusou o gasto de Token. Tente de novo.", "bad");
+        carregarTokens().then(renderConta);
+      } else {
+        addLog(`🎰 Giro: custou 1 Token. Restam ${S.tokens}.`, "dn");
+      }
+    });
+  } else {
+    addLog(`🎰 Giro de convidado (${S.girosGacha+1}/${LIMITE_GIROS_CONVIDADO}).`, "dn");
+  }
+  renderConta();
 
   const wrap = document.getElementById("rngWrap");
   const reel = document.getElementById("rngReel");
@@ -1147,7 +1213,6 @@ function fimSorteio(v, tier){
   tierLbl.classList.add("flash");
 
   // o premio entra no saldo (o custo do giro ja foi debitado em girarSorteio)
-  const custoTok = custoDoGiro();
   S.saldo += v; S.bruto += v; S.totalGanhoGacha += v;
   if(v > S.maiorPremio) S.maiorPremio = v;
   S.girosGacha++;
@@ -2652,6 +2717,7 @@ async function entrar(){
 
 async function posLogin(){
   msgLogin("loginMsg",""); msgLogin("criarMsg","");
+  await carregarTokens();
   await atualizarPerfil();
   await carregarAndamento();
   renderConta();
@@ -2684,6 +2750,7 @@ async function iniciarConta(){
 
 async function posLogin(){
   msgLogin("loginMsg",""); msgLogin("criarMsg","");
+  await carregarTokens();
   await atualizarPerfil();
   await carregarAndamento();
   // se há partida em andamento e o jogo ainda não começou, oferece retomar
