@@ -2443,11 +2443,14 @@ async function criarPartida(){
     if(error) throw error;
     partidaId = data.id; emAndamento = null;
     renderConta();
+    salvarAgora();     // grava o estado atual imediatamente
   } catch(e){ partidaId = null; avisarFalhaSalvar(e); }
 }
 
 function agendarSalvar(){
-  if(!sb || !usuario || !partidaId || S.fase !== "jogo") return;
+  if(!sb || !usuario || S.fase !== "jogo") return;
+  // se a partida ainda nao foi criada no banco, cria agora
+  if(!partidaId){ criarPartida(); return; }
   clearTimeout(salvarTimer);
   salvarTimer = setTimeout(salvarAgora, 1500);
 }
@@ -2542,14 +2545,16 @@ async function atualizarPerfil(){
     const melhor = linhas.reduce((a,b)=> Math.max(a, Number(b.patrimonio)||0), 0);
     const vitorias = linhas.filter(l => l.resultado === "vitoria").length;
 
-    await sb.from("perfis").upsert({
-      id: usuario.id,
-      melhor_patrimonio: melhor,
-      partidas_jogadas: linhas.length,
-      vitorias: vitorias,
-      atualizado_em: new Date().toISOString(),
-    });
     perfil = { melhor_patrimonio: melhor, partidas_jogadas: linhas.length, vitorias };
+    try{
+      await sb.from("perfis").upsert({
+        id: usuario.id,
+        melhor_patrimonio: melhor,
+        partidas_jogadas: linhas.length,
+        vitorias: vitorias,
+        atualizado_em: new Date().toISOString(),
+      });
+    } catch(e2){ console.warn("perfil (gravacao ignorada):", e2); }
     renderConta();
   } catch(e){ console.warn("perfil:", e); }
 }
@@ -2760,10 +2765,10 @@ async function iniciarConta(){
 
 async function posLogin(){
   msgLogin("loginMsg",""); msgLogin("criarMsg","");
-  await carregarTokens();
-  await atualizarPerfil();
-  await carregarAndamento();
-  // se há partida em andamento e o jogo ainda não começou, oferece retomar
+  // cada passo isolado: se um falhar, o jogo continua funcionando
+  try{ await carregarTokens(); }catch(e){ console.warn("tokens:", e); }
+  try{ await atualizarPerfil(); }catch(e){ console.warn("perfil:", e); }
+  try{ await carregarAndamento(); }catch(e){ console.warn("andamento:", e); }
   if(emAndamento && S.fase !== "jogo") addLog("💾 Você tem uma partida salva para retomar.", "up");
   renderConta();
 }
