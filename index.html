@@ -162,6 +162,22 @@
   .conta-logado .cl-linha{display:flex;justify-content:space-between;gap:10px;font-size:13px;color:var(--dim)}
   .conta-logado .cl-linha b{color:var(--txt);word-break:break-all}
 
+  /* ============ PRESENTE DIÁRIO ============ */
+  .presente{
+    display:flex;align-items:center;gap:13px;padding:13px 14px;margin-top:12px;
+    border:1px solid var(--line);border-radius:14px;background:#0f1729;
+  }
+  .presente.pronto{border-color:var(--green);background:linear-gradient(135deg,#0f2a2c,#0f1729)}
+  .presente .em2{font-size:29px;flex:0 0 34px;text-align:center}
+  .presente .corpo{flex:1;min-width:0}
+  .presente .ttl{font-size:14px;font-weight:800}
+  .presente .dsc{font-size:11.5px;color:var(--dim);margin-top:2px;line-height:1.45}
+  .presente .qtd{
+    font-size:11px;font-weight:900;padding:4px 10px;border-radius:999px;
+    background:#1f2a44;color:#9fb0cd;white-space:nowrap;
+  }
+  .presente.pronto .qtd{background:#123a25;color:#6ee0c9}
+
   /* ============ BANCO ============ */
   .banco-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:9px;margin-top:10px}
   .aviso-banco{padding:9px 12px;border-radius:10px;font-size:12px;font-weight:700;margin-top:9px}
@@ -825,7 +841,7 @@ function resgatarPresente(){
   S.diasPresente = (S.diasPresente || 0) + 1;
   S.tokens = (S.tokens || 0) + 1;
   addLog(`🎁 Presente diário: +1 Token. Você tem ${S.tokens}.`, "up");
-  renderConta(); renderGacha(); render();
+  renderConta(); renderGacha(); render(); salvarAgora();
 }
 
 // ============================================================
@@ -1157,7 +1173,11 @@ function renderGacha(){
     <button class="btn green block" ${pode?"":"disabled"} onclick="girarSorteio()" style="max-width:440px;margin:0 auto">
       🎰 Girar o sorteio
     </button>
-    <p class="hint" style="margin-top:9px;text-align:center">O custo é cobrado sempre. Ganhando ou perdendo.</p>
+    <p class="hint" style="margin-top:9px;text-align:center">
+      ${temConta()
+        ? `Cada giro custa <b>1 Token</b>. Você tem <b>${S.tokens||0}</b>.`
+        : `Convidado: ${Math.max(0, LIMITE_GIROS_CONVIDADO - S.girosGacha)} giro(s) restante(s). Crie conta para usar Tokens.`}
+    </p>
     <div class="gacha-tabela" style="margin-top:16px">
       <div class="t" style="border-bottom:1px solid var(--line2);color:var(--txt);font-weight:800"><span>Resultado</span><span>Chance real</span></div>
       ${GACHA_APOSTA.map(f=>`<div class="t"><span>${f.rot}</span><b>${f.inc}</b></div>`).join("")}
@@ -2521,14 +2541,37 @@ function renderConta(){
       <div class="cl-linha"><span>Jogando como</span><b>${esc(nome)}</b></div>
       <div class="cl-linha" style="margin-top:4px"><span>E-mail</span><span style="word-break:break-all">${esc(usuario.email||"")}</span></div>
       <div class="grid2" style="margin-top:10px">
-        <div class="metric"><div class="k">Partidas salvas</div><div class="v3" style="font-size:16px">${p.partidas_jogadas ?? 0}</div></div>
+        <div class="metric"><div class="k">Tokens</div><div class="v3 gold" style="font-size:16px">${S.tokens || 0}</div></div>
         <div class="metric"><div class="k">Vitórias</div><div class="v3 green" style="font-size:16px">${p.vitorias ?? 0}</div></div>
+        <div class="metric"><div class="k">Partidas salvas</div><div class="v3" style="font-size:16px">${p.partidas_jogadas ?? 0}</div></div>
         <div class="metric"><div class="k">Melhor patrimônio</div><div class="v3" style="font-size:16px">${fmt(p.melhor_patrimonio ?? 0)}</div></div>
-        <div class="metric"><div class="k">Partida salva</div><div class="v3" style="font-size:16px">${emAndamento ? "sim" : "não"}</div></div>
       </div>
+
+      ${presenteHTML()}
       ${emAndamento ? `<button class="btn green block" style="margin-top:12px" onclick="restaurarPartida()">💾 Retomar partida salva</button>` : ""}
       <button class="btn ghost block" style="margin-top:8px" onclick="carregarRanking();setTab('ranking')">🏆 Ver ranking</button>
       <button class="btn ghost block" style="margin-top:8px" onclick="sair()">Sair da conta</button>
+    </div>`;
+}
+
+function presenteHTML(){
+  if(!temConta()) return "";
+  const pode = presenteDisponivel();
+  const dias = S.diasPresente || 0;
+  const hoje = hojeISO();
+  const jaHoje = S.ultimoPresente === hoje;
+  return `
+    <div class="presente ${pode?"pronto":""}">
+      <div class="em2">${pode ? "🎁" : "📦"}</div>
+      <div class="corpo">
+        <div class="ttl">Presente diário</div>
+        <div class="dsc">${pode
+          ? "Um Token por dia para girar o sorteio. Resgate agora."
+          : `Resgatado hoje. Volte amanhã para mais 1 Token.`}</div>
+      </div>
+      ${pode
+        ? `<button class="btn green sm" onclick="resgatarPresente()">Resgatar</button>`
+        : `<span class="qtd">${dias} dia${dias===1?"":"s"}</span>`}
     </div>`;
 }
 
@@ -2543,7 +2586,7 @@ async function criarConta(){
 
   // Sem e-mail: o usuario vira o identificador. O dominio e interno e fixo,
   // entao o Supabase nao tenta enviar confirmacao nem nada para fora.
-  const emailFinal = u + "@gastemais.local";
+  const emailFinal = u + "@gastemais.example.com";
 
   msgLogin("criarMsg","Criando conta…","warn");
   try{
@@ -2570,7 +2613,9 @@ async function criarConta(){
     show("s-start");
   } catch(e){
     const m = (e && e.message) || "Não consegui criar a conta.";
-    if(/signups are disabled|signup.*disabled/i.test(m)){
+    if(/invalid/i.test(m) && /email|address/i.test(m)){
+      msgLogin("criarMsg","O Supabase recusou o identificador. Tente outro nome de usuário (sem acentos e sem espaços).","bad");
+    } else if(/signups are disabled|signup.*disabled/i.test(m)){
       msgLogin("criarMsg","O cadastro está desligado no Supabase. Ative em Authentication → Sign In / Providers → Email, e desligue \"Confirm email\".","bad");
     } else if(/already|registered|exists/i.test(m)){
       msgLogin("criarMsg","Esse usuário já existe. Tente entrar.");
@@ -2589,7 +2634,7 @@ async function entrar(){
   msgLogin("loginMsg","Entrando…","warn");
   try{
     const { data, error } = await sb.auth.signInWithPassword({
-      email: u + "@gastemais.local", password: senha,
+      email: u + "@gastemais.example.com", password: senha,
     });
     if(error) throw error;
     usuario = data.user;
