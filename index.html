@@ -427,7 +427,8 @@
         <!-- ENTRAR -->
         <div class="login-form on" id="formEntrar">
           <div class="campo"><label>Usuário</label>
-            <input id="loginUsuario" type="text" autocomplete="username" placeholder="seu apelido"></div>
+            <input id="loginUsuario" type="text" autocomplete="username" placeholder="seu apelido"
+              onkeydown="if(event.key==='Enter')entrar()"></div>
           <div class="campo"><label>Senha</label>
             <input id="loginSenha" type="password" autocomplete="current-password" placeholder="sua senha"
               onkeydown="if(event.key==='Enter')entrar()"></div>
@@ -442,8 +443,6 @@
             <input id="criarUsuario" type="text" autocomplete="username" placeholder="3 a 20 caracteres">
             <div class="hint" style="margin-top:4px">É como você entra. Letras, números, ponto ou underline.</div>
           </div>
-          <div class="campo"><label>E-mail <span style="color:var(--dim);font-weight:400">(opcional)</span></label>
-            <input id="criarEmail" type="email" autocomplete="email" placeholder="voce@email.com"></div>
           <div class="campo"><label>Senha</label>
             <input id="criarSenha" type="password" autocomplete="new-password" placeholder="mínimo 6 caracteres"></div>
           <div id="criarMsg"></div>
@@ -2535,37 +2534,49 @@ function renderConta(){
 
 async function criarConta(){
   if(!sb) return;
-  const u = (document.getElementById("criarUsuario")?.value || "").trim();
-  const email = (document.getElementById("criarEmail")?.value || "").trim();
+  const u = (document.getElementById("criarUsuario")?.value || "").trim().toLowerCase();
   const senha = document.getElementById("criarSenha")?.value || "";
 
   if(!u){ msgLogin("criarMsg","Escolha um nome de usuário."); return; }
   if(!/^[a-zA-Z0-9_.]{3,20}$/.test(u)){ msgLogin("criarMsg","Usuário: 3 a 20 caracteres (letras, números, ponto ou underline)."); return; }
   if(senha.length < 6){ msgLogin("criarMsg","A senha precisa de ao menos 6 caracteres."); return; }
-  if(email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)){ msgLogin("criarMsg","E-mail inválido."); return; }
 
-  const login = u.toLowerCase();
-  const emailFinal = email || (login + "@gastemais.local");
+  // Sem e-mail: o usuario vira o identificador. O dominio e interno e fixo,
+  // entao o Supabase nao tenta enviar confirmacao nem nada para fora.
+  const emailFinal = u + "@gastemais.local";
 
   msgLogin("criarMsg","Criando conta…","warn");
   try{
     const { data, error } = await sb.auth.signUp({
-      email: emailFinal, password: senha,
-      options: { data: { usuario: login } },
+      email: emailFinal,
+      password: senha,
+      options: { data: { usuario: u } },
     });
     if(error) throw error;
+
     if(!data.session){
-      msgLogin("criarMsg","Conta criada, mas o Supabase pediu confirmação de e-mail. Avise o administrador para desligar a confirmação.","warn");
+      msgLogin("criarMsg","O Supabase recusou o cadastro. Ligue o provedor de e-mail em Authentication → Sign In / Providers.","warn");
       return;
     }
+
     usuario = data.user;
-    try{ await sb.from("perfis").upsert({ id: usuario.id, usuario: login, email_contato: email || null, atualizado_em: new Date().toISOString() }); }
-    catch(e2){ console.warn("perfil:", e2); }
+    try{
+      await sb.from("perfis").upsert({
+        id: usuario.id, usuario: u, atualizado_em: new Date().toISOString(),
+      });
+    } catch(e2){ console.warn("perfil:", e2); }
+
     await posLogin();
     show("s-start");
   } catch(e){
     const m = (e && e.message) || "Não consegui criar a conta.";
-    msgLogin("criarMsg", /already|registered|exists/i.test(m) ? "Esse usuário ou e-mail já tem conta. Tente entrar." : m);
+    if(/signups are disabled|signup.*disabled/i.test(m)){
+      msgLogin("criarMsg","O cadastro está desligado no Supabase. Ative em Authentication → Sign In / Providers → Email, e desligue \"Confirm email\".","bad");
+    } else if(/already|registered|exists/i.test(m)){
+      msgLogin("criarMsg","Esse usuário já existe. Tente entrar.");
+    } else {
+      msgLogin("criarMsg", m);
+    }
   }
 }
 
@@ -2577,20 +2588,9 @@ async function entrar(){
 
   msgLogin("loginMsg","Entrando…","warn");
   try{
-    let { data, error } = await sb.auth.signInWithPassword({ email: u + "@gastemais.local", password: senha });
-
-    // se o cadastro usou e-mail real, tenta descobrir pelo perfil
-    if(error){
-      try{
-        const { data: linhas } = await sb.from("perfis").select("email_contato").eq("usuario", u).limit(1);
-        const l = linhas && linhas[0];
-        if(l && l.email_contato){
-          const r2 = await sb.auth.signInWithPassword({ email: l.email_contato, password: senha });
-          data = r2.data; error = r2.error;
-        }
-      } catch(e2){ /* RLS pode bloquear a leitura anonima; segue o fluxo */ }
-    }
-
+    const { data, error } = await sb.auth.signInWithPassword({
+      email: u + "@gastemais.local", password: senha,
+    });
     if(error) throw error;
     usuario = data.user;
     await posLogin();
@@ -2598,7 +2598,7 @@ async function entrar(){
   } catch(e){
     const m = (e && e.message) || "";
     if(/not confirmed/i.test(m)){
-      msgLogin("loginMsg","Essa conta não foi confirmada. Peça para desligar a confirmação de e-mail no Supabase.","warn");
+      msgLogin("loginMsg","Essa conta não foi confirmada. Desligue \"Confirm email\" no Supabase.","warn");
     } else {
       msgLogin("loginMsg","Usuário ou senha incorretos.");
     }
