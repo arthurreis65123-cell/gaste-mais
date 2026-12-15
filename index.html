@@ -2537,6 +2537,11 @@ function restaurarPartida(){
 async function atualizarPerfil(){
   if(!sb || !usuario) return;
   try{
+    try{
+      const { data: pf } = await sb.from("perfis").select("apelido").eq("id", usuario.id).limit(1);
+      if(pf && pf[0]) perfil = Object.assign(perfil || {}, { apelido: pf[0].apelido });
+    } catch(e0){ /* sem perfil ainda */ }
+
     const { data } = await sb.from("partidas")
       .select("patrimonio, resultado")
       .eq("user_id", usuario.id)
@@ -2545,16 +2550,9 @@ async function atualizarPerfil(){
     const melhor = linhas.reduce((a,b)=> Math.max(a, Number(b.patrimonio)||0), 0);
     const vitorias = linhas.filter(l => l.resultado === "vitoria").length;
 
+    // a tabela perfis guarda so id, apelido e criado_em.
+    // As estatisticas sao derivadas da tabela partidas, nao gravadas aqui.
     perfil = { melhor_patrimonio: melhor, partidas_jogadas: linhas.length, vitorias };
-    try{
-      await sb.from("perfis").upsert({
-        id: usuario.id,
-        melhor_patrimonio: melhor,
-        partidas_jogadas: linhas.length,
-        vitorias: vitorias,
-        atualizado_em: new Date().toISOString(),
-      });
-    } catch(e2){ console.warn("perfil (gravacao ignorada):", e2); }
     renderConta();
   } catch(e){ console.warn("perfil:", e); }
 }
@@ -2615,7 +2613,7 @@ function renderConta(){
     return;
   }
   const p = perfil || {};
-  const nome = (usuario.user_metadata && usuario.user_metadata.usuario) || p.usuario || usuario.email || "";
+  const nome = (usuario.user_metadata && usuario.user_metadata.usuario) || p.apelido || usuario.email || "";
   el.innerHTML = `
     <div class="conta-logado">
       <div class="cl-linha"><span>Jogando como</span><b>${esc(nome)}</b></div>
@@ -2684,9 +2682,7 @@ async function criarConta(){
 
     usuario = data.user;
     try{
-      await sb.from("perfis").upsert({
-        id: usuario.id, usuario: u, atualizado_em: new Date().toISOString(),
-      });
+      await sb.from("perfis").upsert({ id: usuario.id, apelido: u });
     } catch(e2){ console.warn("perfil:", e2); }
 
     await posLogin();
