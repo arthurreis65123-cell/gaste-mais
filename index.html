@@ -52,6 +52,7 @@
   #topbar .meta{margin-left:auto;text-align:right;font-size:12px;opacity:.92;line-height:1.4}
   #topbar .meta b{font-variant-numeric:tabular-nums}
   #saldoBar{height:5px;background:rgba(255,255,255,.28)}
+  body:not(.jogando) #topbar{display:none}
   #saldoBar > i{display:block;height:100%;background:#fff;width:100%;transition:width .45s ease}
 
   /* ============ CABEÇALHO ============ */
@@ -62,7 +63,7 @@
   nav.top{margin-left:auto;display:flex;gap:4px;flex-wrap:wrap}
   nav.top a{font-size:13px;color:var(--txt);text-decoration:none;padding:7px 11px;border-radius:9px;font-weight:600}
   nav.top a:hover{background:#0f1729}
-  nav.top a.on{background:var(--txt);color:#fff}
+  nav.top a.on{background:var(--green);color:#05231e}
 
   /* ============ BADGES/HERO ============ */
   .hero{padding:26px 0 8px;text-align:center}
@@ -102,7 +103,7 @@
   /* ============ SELETOR DE BILIONÁRIO ============ */
   .bios{display:flex;gap:10px;overflow-x:auto;padding:4px 2px 10px;scrollbar-width:thin}
   .bio{
-    flex:0 0 auto;width:190px;background:var(--card);border:2px solid var(--line);
+    flex:0 0 auto;width:190px;background:var(--card);border:2px solid var(--line);color:var(--txt);font-family:inherit;
     border-radius:var(--radius);padding:13px;cursor:pointer;transition:.16s;text-align:left;
   }
   .bio:hover{border-color:var(--line2);transform:translateY(-2px);box-shadow:var(--shadow)}
@@ -354,6 +355,9 @@
   .tag.bad{background:#3d1119;color:#ff8194}
   .tag.warn{background:#3d3308;color:#f0cc62}
   .acts{display:flex;gap:6px;flex-wrap:wrap;margin-top:11px}
+  .grupo-acts{margin-top:12px;padding-top:10px;border-top:1px solid var(--line)}
+  .grupo-acts .gl{font-size:10.5px;text-transform:uppercase;letter-spacing:.8px;color:var(--dim);font-weight:800}
+  .grupo-acts .acts{margin-top:7px}
 
   /* ============ LOG ============ */
   #log{max-height:280px;overflow-y:auto;font-size:13px}
@@ -383,10 +387,23 @@
     .it .acts{width:100%;justify-content:flex-end}
     .it input.q{flex:1}
   }
+  @media(max-width:760px){
+    .dica-hora{display:none}
+    .barra-hora{padding:10px !important;bottom:8px !important}
+    .tabs{scrollbar-width:none;scroll-snap-type:x proximity;-webkit-mask-image:linear-gradient(90deg,#000 88%,transparent);mask-image:linear-gradient(90deg,#000 88%,transparent)}
+    .tabs::-webkit-scrollbar{display:none}
+    .tab{scroll-snap-align:start}
+  }
   @media(max-width:430px){
     .gacha-grid{grid-template-columns:repeat(2,1fr)}
-    nav.top{display:none}
+    /* o menu continua acessível no celular, só mais compacto */
+    header.site .inner{gap:6px;padding:10px 0}
+    .logo{font-size:17px;gap:6px}
+    nav.top{gap:2px;flex-wrap:nowrap}
+    nav.top a{font-size:12px;padding:6px 8px}
     #topbar .meta{text-align:left;margin-left:0}
+    .metric{padding:9px 11px}
+    .metric .v3{font-size:16px}
   }
 </style>
 </head>
@@ -424,6 +441,13 @@
 </header>
 
 <div class="wrap">
+
+  <!-- ============ CARREGANDO (só até o JS decidir a tela de entrada) ============ -->
+  <section id="s-carregando" class="screen on">
+    <div class="login-wrap" style="padding:70px 0;text-align:center">
+      <div class="login-logo"><div class="ic">💸</div><h2>Gaste Mais</h2><p>Carregando…</p></div>
+    </div>
+  </section>
 
   <!-- ============ LOGIN ============ -->
   <section id="s-login" class="screen">
@@ -476,7 +500,7 @@
   <!-- ============ INÍCIO ============ -->
   <section id="s-start" class="screen">
     <div class="hero">
-      <div class="pill">🚀 Jogo grátis · sem cadastro · 24 horas</div>
+      <div class="pill">🚀 Jogo grátis · cadastro opcional · 24 horas</div>
       <h1>Gaste a <em>fortuna</em> que caiu<br>no seu colo</h1>
       <p class="lead">
         Seu cartão tem limite infinito e expira em 24 horas. Missão: torrar cada centavo —
@@ -679,9 +703,9 @@
       </div>
     </div>
 
-    <div class="card" style="position:sticky;bottom:12px;box-shadow:var(--shadow-lg)">
+    <div class="card barra-hora" style="position:sticky;bottom:12px;box-shadow:var(--shadow-lg)">
       <button class="btn green block" id="btnHora" onclick="passarHora()">⏭️ Passar 1 hora</button>
-      <p class="hint" style="text-align:center;margin-top:8px">
+      <p class="hint dica-hora" style="text-align:center;margin-top:8px">
         Ações oscilam, empresas operam (receita, folha, dívida) e eventos podem disparar.
       </p>
     </div>
@@ -762,6 +786,7 @@ function esc(s){ return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").rep
 
 function show(id){
   document.querySelectorAll(".screen").forEach(s=>s.classList.remove("on"));
+  document.body.classList.toggle("jogando", S.fase === "jogo");
   const el = document.getElementById(id);
   if(el) el.classList.add("on");
   // o menu acompanha a tela aberta
@@ -2107,24 +2132,32 @@ function renderEmpresas(){
       </div>
       ${painelDepts(e)}
       <div class="subl" style="margin-top:11px">Último resultado: <b class="${ult>=0?"up":"dn"}">${ult>=0?"+":""}${fmt(ult)}</b> · contratados ${e.contratacoes} · demitidos ${e.demitidos}</div>
-      <div class="acts">
-        ${e.greve?`<button class="btn sm" onclick="negociarGreve(${e.id})">🤝 negociar greve</button>`:""}
-        <button class="btn ghost sm" onclick="contratarMassa(${e.id},50)">🧑‍💼 +50 (todos os deptos)</button>
-        <button class="btn ghost sm" onclick="contratarMassa(${e.id},200)">🧑‍💼 +200 (todos os deptos)</button>
+      ${e.greve?`<div class="acts"><button class="btn sm" onclick="negociarGreve(${e.id})">🤝 negociar greve</button></div>`:""}
+      <div class="grupo-acts"><div class="gl">👥 Equipe</div><div class="acts">
+        <button class="btn ghost sm" onclick="contratarMassa(${e.id},50)">+50 (todos os deptos)</button>
+        <button class="btn ghost sm" onclick="contratarMassa(${e.id},200)">+200 (todos os deptos)</button>
         <button class="btn ghost sm" onclick="ajustarSalario(${e.id},1.1)">💵 salário +10%</button>
         <button class="btn ghost sm" onclick="ajustarSalario(${e.id},0.9)">💵 salário -10%</button>
+      </div></div>
+      <div class="grupo-acts"><div class="gl">📊 Mercado</div><div class="acts">
         <button class="btn ghost sm" onclick="ajustarDemanda(${e.id},1.15)">📈 demanda +15%</button>
         <button class="btn ghost sm" onclick="ajustarDemanda(${e.id},0.85)">📉 demanda -15%</button>
         <button class="btn ghost sm" onclick="ajustarPreco(${e.id},1.1)">🏷️ preço +10%</button>
         <button class="btn ghost sm" onclick="ajustarPreco(${e.id},0.9)">🏷️ preço -10%</button>
+      </div></div>
+      <div class="grupo-acts"><div class="gl">🚀 Investir</div><div class="acts">
         <button class="btn ghost sm" onclick="investirQualidade(${e.id})">⭐ qualidade ${fmt(Math.round(e.preco*0.12))}</button>
         <button class="btn ghost sm" onclick="investirMarca(${e.id})">📣 marca ${fmt(Math.round(e.preco*0.15))}</button>
+      </div></div>
+      <div class="grupo-acts"><div class="gl">🏦 Finanças</div><div class="acts">
         <button class="btn ghost sm" onclick="socorrer(${e.id})">🚑 cobrir caixa</button>
         <button class="btn ghost sm" onclick="esperarDividaQuitar(${e.id})">📉 abater dívida</button>
         <button class="btn ghost sm" onclick="pagarDivida(${e.id})">🏦 quitar tudo</button>
+      </div></div>
+      <div class="grupo-acts"><div class="gl">⚙️ Operação</div><div class="acts">
         <button class="btn ghost sm" onclick="alternarPausa(${e.id})">${e.pausada?"▶️ retomar":"⏸️ pausar"}</button>
         <button class="btn red sm" onclick="venderEmpresa(${e.id})">🤝 vender por ${fmt(venda)}</button>
-      </div>
+      </div></div>
     </div>`;
   }).join("");
 }
@@ -2715,14 +2748,6 @@ async function entrar(){
   }
 }
 
-async function posLogin(){
-  msgLogin("loginMsg",""); msgLogin("criarMsg","");
-  await carregarTokens();
-  await atualizarPerfil();
-  await carregarAndamento();
-  renderConta();
-}
-
 async function sair(){
   if(!sb) return;
   try{ await salvarAgora(); await sb.auth.signOut(); }catch(e){}
@@ -2758,24 +2783,6 @@ async function posLogin(){
   renderConta();
 }
 
-async function sair(){
-  if(!sb) return;
-  await salvarAgora();
-  await sb.auth.signOut();
-  usuario = null; perfil = null; emAndamento = null; partidaId = null;
-  renderConta();
-}
-
-async function iniciarConta(){
-  if(!sb){ renderConta(); return; }
-  try{
-    const { data } = await sb.auth.getSession();
-    usuario = data?.session?.user || null;
-    if(usuario) await posLogin();
-    else renderConta();
-  } catch(e){ renderConta(); }
-}
-
 // ---------- ganchos no jogo ----------
 // salvar depois de cada ação relevante
 const _addLogOriginal = addLog;
@@ -2807,6 +2814,8 @@ if(typeof iniciarConta === "function"){
   show("s-login");
 }
 marcarNav("navInicio");
+// rede de segurança: a página nunca fica em branco
+setTimeout(()=>{ if(!document.querySelector(".screen.on:not(#s-carregando)")) show("s-login"); }, 2500);
 </script>
 </body>
 </html>
